@@ -54,5 +54,5 @@ std::vector<Core::Process> generateRandomBatch(const GenerationParams& params) {
     }
     return processes;
 }
-
+  
 } // namespace Utils::ProcessGenerator
