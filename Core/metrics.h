@@ -1,5 +1,15 @@
+/**
+ * @file Core/metrics.h
+ * @brief Cálculo de métricas de rendimiento y selección automática del mejor algoritmo.
+ *
+ * Responsable: Valeria Mundaray (Analista de Telemetría y Rendimiento de CPU).
+ * Calcula tiempos de retorno, espera y respuesta por proceso, promedios del sistema,
+ * utilización de CPU, throughput y cambios de contexto a partir de un Scheduler ejecutado.
+ * El mejor algoritmo se selecciona por menor tiempo promedio de espera y desempate
+ * por menor tiempo promedio de retorno.
+ */
+
 #pragma once
-// Core/metrics.h — Cálculo de métricas de rendimiento a partir de un Scheduler ya ejecutado.
 
 #include <string>
 #include <vector>
@@ -28,9 +38,9 @@ struct SystemMetrics {
     double avgWaitingTime    = 0.0;
     double avgResponseTime   = 0.0;
 
-    int totalTime       = 0;
-    int busyTime        = 0;
-    int idleTime        = 0;
+    int totalTime         = 0;
+    int busyTime          = 0;
+    int idleTime          = 0;
     double cpuUtilization = 0.0;  // porcentaje [0, 100]
     double throughput     = 0.0;  // procesos por unidad de tiempo
     int contextSwitches   = 0;
@@ -39,3 +49,8 @@ struct SystemMetrics {
 // Calcula todas las métricas a partir de un Scheduler que ya llamó a run().
 // Lanza std::logic_error si algún proceso no ha terminado o no ha iniciado.
 SystemMetrics calculateMetrics(const Scheduler& scheduler);
+
+// Selecciona el algoritmo ganador según el menor tiempo promedio de espera.
+// En caso de empate, desempata por el menor tiempo promedio de retorno.
+// Lanza std::invalid_argument si el vector de resultados está vacío.
+const SystemMetrics& selectBestAlgorithm(const std::vector<SystemMetrics>& results);
