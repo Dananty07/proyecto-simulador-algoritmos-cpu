@@ -1,5 +1,15 @@
+/**
+ * @file Core/metrics.cpp
+ * @brief Implementación del cálculo de métricas de rendimiento y selección del ganador.
+ *
+ * Responsable: Valeria Mundaray (Analista de Telemetría y Rendimiento de CPU).
+ * Procesa el vector de procesos y el historial del diagrama de Gantt de Core/scheduler.h
+ * para obtener indicadores individuales, globales y comparar múltiples algoritmos.
+ */
+
 #include "Core/metrics.h"
 
+#include <cmath>
 #include <stdexcept>
 
 SystemMetrics calculateMetrics(const Scheduler& scheduler) {
@@ -9,8 +19,8 @@ SystemMetrics calculateMetrics(const Scheduler& scheduler) {
     }
 
     SystemMetrics result;
-    result.algorithmName = scheduler.name();
-    result.totalTime = scheduler.totalTime();
+    result.algorithmName   = scheduler.name();
+    result.totalTime       = scheduler.totalTime();
     result.contextSwitches = scheduler.contextSwitches();
     result.perProcess.reserve(processes.size());
 
@@ -66,4 +76,27 @@ SystemMetrics calculateMetrics(const Scheduler& scheduler) {
     }
 
     return result;
+}
+
+const SystemMetrics& selectBestAlgorithm(const std::vector<SystemMetrics>& results) {
+    if (results.empty()) {
+        throw std::invalid_argument("selectBestAlgorithm: no hay resultados para comparar");
+    }
+
+    constexpr double kEps = 1e-9;
+    std::size_t bestIndex = 0;
+
+    for (std::size_t i = 1; i < results.size(); ++i) {
+        const auto& candidate = results[i];
+        const auto& best      = results[bestIndex];
+
+        if (candidate.avgWaitingTime + kEps < best.avgWaitingTime) {
+            bestIndex = i;
+        } else if (std::fabs(candidate.avgWaitingTime - best.avgWaitingTime) <= kEps &&
+                   candidate.avgTurnaroundTime + kEps < best.avgTurnaroundTime) {
+            bestIndex = i;
+        }
+    }
+
+    return results[bestIndex];
 }
