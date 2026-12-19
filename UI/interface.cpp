@@ -9,12 +9,19 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "Core/algorithms/fcfs.h"
+#include "Core/algorithms/priority.h"
+#include "Core/algorithms/round_robin.h"
+#include "Core/algorithms/sjf.h"
+#include "Core/metrics.h"
 #include "Core/process.h"
+#include "UI/results_display.h"
 
 namespace UI {
 namespace {
@@ -244,6 +251,51 @@ void showStatus(const AppConfig& cfg) {
               << "\n";
 }
 
+// ---------------------------------------------------------------- simulacion
+std::unique_ptr<Scheduler> makeScheduler(int algo, const AppConfig& cfg) {
+    switch (algo) {
+        case 1: return std::make_unique<FCFS>(cfg.processes);
+        case 2: return std::make_unique<SJF>(cfg.processes);
+        case 3: return std::make_unique<RoundRobin>(cfg.processes, cfg.quantum);
+        case 4: return std::make_unique<Priority>(cfg.processes, cfg.priorityPreemptive);
+        default: return nullptr;
+    }
+}
+
+void runSingleAlgorithm(const AppConfig& cfg) {
+    std::cout << "\n=== SELECCIONAR ALGORITMO ===\n"
+              << " 1) FCFS\n"
+              << " 2) SJF (No apropiativo)\n"
+              << " 3) Round Robin (quantum = " << cfg.quantum << ")\n"
+              << " 4) Prioridades (" << (cfg.priorityPreemptive ? "con" : "sin") << " desalojo)\n"
+              << " 0) Volver\n";
+    const int choice = askInt("Algoritmo", 0, 4);
+    if (choice == 0) return;
+
+    try {
+        auto scheduler = makeScheduler(choice, cfg);
+        scheduler->run();
+        const SystemMetrics metrics = calculateMetrics(*scheduler);
+        printReport(*scheduler, metrics);
+    } catch (const std::exception& e) {
+        std::cout << "  Error al ejecutar la simulacion: " << e.what() << "\n";
+    }
+}
+
+void compareAllAlgorithms(const AppConfig& cfg) {
+    std::vector<SystemMetrics> results;
+    for (int algo = 1; algo <= 4; ++algo) {
+        try {
+            auto scheduler = makeScheduler(algo, cfg);
+            scheduler->run();
+            results.push_back(calculateMetrics(*scheduler));
+        } catch (const std::exception& e) {
+            std::cout << "  Error en algoritmo #" << algo << ": " << e.what() << "\n";
+        }
+    }
+    printComparison(results);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- menu principal
@@ -265,15 +317,21 @@ int runApplication() {
                 case 1: manageProcesses(cfg); break;
                 case 2: configureParameters(cfg); break;
                 case 3:
+                    if (cfg.processes.empty()) {
+                        std::cout << "  Error: cargue al menos un proceso antes de simular.\n";
+                    } else {
+                        runSingleAlgorithm(cfg);
+                    }
+                    break;
                 case 4:
                     if (cfg.processes.empty()) {
                         std::cout << "  Error: cargue al menos un proceso antes de simular.\n";
                     } else {
-                        std::cout << "  (Ejecucion y resultados: se conectan en el siguiente paso)\n";
+                        compareAllAlgorithms(cfg);
                     }
                     break;
                 case 0:
-                    std::cout << "Hasta luego.\n";
+                    std::cout << "\nHasta luego.\n";
                     return 0;
             }
         }
