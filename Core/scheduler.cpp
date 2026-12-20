@@ -3,7 +3,7 @@
  * @brief Clase base Scheduler: reloj discreto, Gantt, llegadas y cambios de contexto.
  */
 
- #include "Core/scheduler.h"
+#include "Core/scheduler.h"
 
 #include <algorithm>
 #include <set>
