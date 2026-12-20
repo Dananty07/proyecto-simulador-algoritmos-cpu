@@ -135,11 +135,10 @@ std::vector<Process> presetVaried() {
 
 std::vector<Process> presetPersonal() {
     return {
-        Process(5, 20, 2, 1, "P5"),
-        Process(3, 4, 3, 3, "P3"),
-        Process(2, 2, 3, 1, "P2"),
-        Process(4, 5, 3, 2, "P4"),
-        Process(1, 2, 5, 2, "P1"),
+        Process(1, 0, 12, 4, "P1"),
+        Process(2, 2, 5, 2, "P2"),
+        Process(3, 2, 2, 3, "P3"),
+        Process(4, 21, 5, 1, "P4"),
     };
 }
 

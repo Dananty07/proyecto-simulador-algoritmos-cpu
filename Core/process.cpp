@@ -1,3 +1,8 @@
+/**
+ * @file Core/process.cpp
+ * @brief Implementación de Process y validación de invariantes iniciales.
+ */
+
 #include "Core/process.h"
 
 #include <stdexcept>
