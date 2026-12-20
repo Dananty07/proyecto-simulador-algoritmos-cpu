@@ -27,6 +27,8 @@ set(GUI_SOURCES
     UI/gantt_widget.cpp
     UI/main_window.h
     UI/main_window.cpp
+    UI/utils_dialogs.h
+    UI/utils_dialogs.cpp
     UI/main_gui.cpp
 )
 
