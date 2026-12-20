@@ -1,0 +1,13 @@
+# Archivos de compilación
+build/
+build_qt/
+simulador
+simulador_gui
+*.o
+*.d
+*.out
+
+# Configuración local de VS Code
+.vscode/
+
+

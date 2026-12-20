@@ -1,0 +1,5 @@
+# Caso Extra 3: Proceso largo seguido de procesos cortos (efecto convoy en FCFS)
+1,0,15,3
+2,1,1,1
+3,2,2,2
+4,3,1,1
