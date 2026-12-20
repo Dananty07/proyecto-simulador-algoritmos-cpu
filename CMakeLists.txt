@@ -17,8 +17,14 @@ set(CORE_SOURCES
     Core/algorithms/priority.cpp
 )
 
+set(UTILS_SOURCES
+    Utils/file_handler.cpp
+    Utils/process_generator.cpp
+)
+
 add_executable(simulador_gui
     ${CORE_SOURCES}
+    ${UTILS_SOURCES}
     UI/main_gui.cpp
 )
 

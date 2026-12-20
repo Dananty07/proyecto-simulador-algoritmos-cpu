@@ -1,0 +1,8 @@
+# Conjunto 3: Caso Personal
+# Empate de llegada: P2 y P3 llegan en t=2
+# Desalojo por prioridad: P2 (prio 2) desaloja a P1 (prio 4) en t=2
+# CPU ociosa: IDLE en t=19-21 antes de P4
+1,0,12,4
+2,2,5,2
+3,2,2,3
+4,21,5,1

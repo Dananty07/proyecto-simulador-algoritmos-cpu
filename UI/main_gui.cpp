@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
 #include <QFileDialog>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -15,13 +17,11 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QTableWidget>
-#include <QTextStream>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -38,6 +38,8 @@
 #include "Core/metrics.h"
 #include "Core/process.h"
 #include "Core/scheduler.h"
+#include "Utils/file_handler.h"
+#include "Utils/process_generator.h"
 
 namespace {
 
@@ -336,6 +338,7 @@ public:
         auto* loadFileBtn = new QPushButton("Cargar archivo...", this);
         auto* preset1Btn = new QPushButton("Conjunto 1", this);
         auto* preset2Btn = new QPushButton("Conjunto 2", this);
+        auto* preset3Btn = new QPushButton("Conjunto 3", this);
         auto* clearBtn = new QPushButton("Vaciar", this);
 
         connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAddProcess);
@@ -343,6 +346,7 @@ public:
         connect(loadFileBtn, &QPushButton::clicked, this, &MainWindow::onLoadFromFile);
         connect(preset1Btn, &QPushButton::clicked, this, [this] { loadPreset(1); });
         connect(preset2Btn, &QPushButton::clicked, this, [this] { loadPreset(2); });
+        connect(preset3Btn, &QPushButton::clicked, this, [this] { loadPreset(3); });
         connect(clearBtn, &QPushButton::clicked, this, [this] { processTable_->setRowCount(0); });
 
         btnRow->addWidget(addBtn);
@@ -351,6 +355,7 @@ public:
         btnRow->addWidget(loadFileBtn);
         btnRow->addWidget(preset1Btn);
         btnRow->addWidget(preset2Btn);
+        btnRow->addWidget(preset3Btn);
         btnRow->addStretch();
         btnRow->addWidget(clearBtn);
 
@@ -569,6 +574,20 @@ private:
         )");
     }
 
+    QString resolveDataDir() const {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        const QStringList candidates = {
+            QDir::current().filePath("data"),
+            QDir(appDir).filePath("../data"),
+            QDir(appDir).filePath("data"),
+        };
+        for (const QString& candidate : candidates) {
+            const QDir dir(candidate);
+            if (dir.exists()) return dir.canonicalPath();
+        }
+        return QDir::currentPath();
+    }
+
     std::vector<Process> readProcesses(bool& ok) const {
         ok = false;
         std::vector<Process> out;
@@ -612,6 +631,15 @@ private:
         processTable_->setItem(r, 3, new QTableWidgetItem(QString::number(prio)));
     }
 
+    void setProcessesInTable(const std::vector<Process>& procs) {
+        processTable_->setRowCount(0);
+        const int limit = std::min(static_cast<int>(procs.size()), kMaxProcesses);
+        for (int i = 0; i < limit; ++i) {
+            const auto& p = procs[i];
+            addRow(p.pid, p.arrivalTime, p.burstTime, p.priority);
+        }
+    }
+
     void onAddProcess() {
         if (processTable_->rowCount() >= kMaxProcesses) {
             QMessageBox::warning(this, "Límite alcanzado",
@@ -631,72 +659,46 @@ private:
     }
 
     void onLoadFromFile() {
+        const QString initialDir = resolveDataDir();
         const QString path = QFileDialog::getOpenFileName(
-            this, "Cargar procesos desde archivo", QString(),
+            this, "Cargar procesos desde archivo", initialDir,
             "Archivos de procesos (*.csv *.txt);;Todos (*)");
         if (path.isEmpty()) return;
 
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            QMessageBox::warning(this, "Error de archivo", "No se pudo abrir el archivo seleccionado.");
+        const Utils::FileHandler::LoadResult loaded =
+            Utils::FileHandler::loadProcessesFromFile(path.toStdString());
+
+        if (!loaded.success || loaded.processes.empty()) {
+            const QString msg = loaded.errorMessage.empty()
+                ? "El archivo no contiene procesos válidos."
+                : QString::fromStdString(loaded.errorMessage);
+            QMessageBox::warning(this, "Error al cargar archivo", msg);
             return;
         }
 
-        QTextStream in(&file);
-        std::vector<Process> loaded;
-        int autoPid = 1;
-        while (!in.atEnd() && static_cast<int>(loaded.size()) < kMaxProcesses) {
-            const QString line = in.readLine().trimmed();
-            if (line.isEmpty() || line.startsWith('#')) continue;
-            const QStringList parts = line.split(QRegularExpression("[,;\\s]+"), Qt::SkipEmptyParts);
-            if (parts.size() < 3) continue;
+        setProcessesInTable(loaded.processes);
 
-            bool ok1 = false, ok2 = false, ok3 = false, ok4 = false;
-            int pid = autoPid, arr = 0, burst = 1, prio = 0;
-            if (parts.size() >= 4) {
-                pid = parts[0].toInt(&ok1);
-                arr = parts[1].toInt(&ok2);
-                burst = parts[2].toInt(&ok3);
-                prio = parts[3].toInt(&ok4);
-                if (!ok1 || !ok2 || !ok3 || !ok4) continue;
-            } else {
-                arr = parts[0].toInt(&ok2);
-                burst = parts[1].toInt(&ok3);
-                prio = parts[2].toInt(&ok4);
-                if (!ok2 || !ok3 || !ok4) continue;
+        if (!loaded.warnings.empty()) {
+            QStringList warnLines;
+            const int showCount = std::min(static_cast<int>(loaded.warnings.size()), 8);
+            for (int i = 0; i < showCount; ++i) {
+                warnLines << QString::fromStdString(loaded.warnings[i]);
             }
-            if (pid >= 1 && pid <= kMaxPid && arr >= 0 && arr <= kMaxTime &&
-                burst >= 1 && burst <= kMaxTime && prio >= 0 && prio <= kMaxPriority) {
-                loaded.emplace_back(pid, arr, burst, prio, "P" + std::to_string(pid));
-                autoPid = std::max(autoPid, pid + 1);
+            if (static_cast<int>(loaded.warnings.size()) > showCount) {
+                warnLines << QString("... y %1 advertencias más.")
+                                 .arg(static_cast<int>(loaded.warnings.size()) - showCount);
             }
-        }
-
-        if (loaded.empty()) {
-            QMessageBox::warning(this, "Archivo sin procesos válidos",
-                                 "Use formato CSV/TXT: pid,llegada,rafaga,prioridad (o llegada,rafaga,prioridad).");
-            return;
-        }
-
-        processTable_->setRowCount(0);
-        for (const auto& p : loaded) {
-            addRow(p.pid, p.arrivalTime, p.burstTime, p.priority);
+            QMessageBox::information(this, "Advertencias al cargar", warnLines.join("\n"));
         }
     }
 
     void loadPreset(int setNum) {
-        processTable_->setRowCount(0);
         if (setNum == 1) {
-            addRow(1, 0, 8, 3);
-            addRow(2, 1, 4, 1);
-            addRow(3, 2, 9, 4);
-            addRow(4, 3, 5, 2);
+            setProcessesInTable(Utils::ProcessGenerator::presetBasic());
+        } else if (setNum == 2) {
+            setProcessesInTable(Utils::ProcessGenerator::presetVaried());
         } else {
-            addRow(1, 0, 10, 2);
-            addRow(2, 2, 3, 1);
-            addRow(3, 4, 6, 3);
-            addRow(4, 6, 1, 1);
-            addRow(5, 8, 4, 2);
+            setProcessesInTable(Utils::ProcessGenerator::presetPersonal());
         }
     }
 
