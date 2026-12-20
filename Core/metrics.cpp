@@ -28,6 +28,7 @@ SystemMetrics calculateMetrics(const Scheduler& scheduler) {
     double sumWaiting    = 0.0;
     double sumResponse   = 0.0;
 
+    // Calcular métricas individuales y acumular sumatorias para los promedios.
     for (const auto& p : processes) {
         if (!p.isFinished() || !p.hasStarted()) {
             throw std::logic_error("calculateMetrics: el proceso " + p.name +
@@ -59,7 +60,7 @@ SystemMetrics calculateMetrics(const Scheduler& scheduler) {
     result.avgWaitingTime    = sumWaiting / n;
     result.avgResponseTime   = sumResponse / n;
 
-    // Tiempo ocupado calculado desde el diagrama de Gantt (excluyendo bloques ociosos)
+    // Tiempo ocupado calculado desde el diagrama de Gantt (excluyendo bloques ociosos).
     int busy = 0;
     for (const auto& entry : scheduler.gantt()) {
         if (!entry.isIdle()) {
@@ -83,9 +84,10 @@ const SystemMetrics& selectBestAlgorithm(const std::vector<SystemMetrics>& resul
         throw std::invalid_argument("selectBestAlgorithm: no hay resultados para comparar");
     }
 
-    constexpr double kEps = 1e-9;
+    constexpr double kEps = 1e-9;  // Tolerancia para comparar valores double.
     std::size_t bestIndex = 0;
 
+    // Recorrido lineal: gana menor espera promedio; si empatan, menor retorno promedio.
     for (std::size_t i = 1; i < results.size(); ++i) {
         const auto& candidate = results[i];
         const auto& best      = results[bestIndex];

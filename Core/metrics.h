@@ -5,8 +5,10 @@
  * Responsable: Valeria Mundaray (Analista de Telemetría y Rendimiento de CPU).
  * Calcula tiempos de retorno, espera y respuesta por proceso, promedios del sistema,
  * utilización de CPU, throughput y cambios de contexto a partir de un Scheduler ejecutado.
- * El mejor algoritmo se selecciona por menor tiempo promedio de espera y desempate
- * por menor tiempo promedio de retorno.
+ *
+ * Criterio de selección del mejor algoritmo:
+ *   1. Menor tiempo promedio de espera (avgWaitingTime).
+ *   2. En caso de empate, menor tiempo promedio de retorno (avgTurnaroundTime).
  */
 
 #pragma once
@@ -16,6 +18,9 @@
 
 #include "Core/scheduler.h"
 
+/**
+ * @brief Datos base y métricas temporales calculadas para un proceso individual.
+ */
 struct ProcessMetrics {
     int pid;
     std::string name;
@@ -30,6 +35,9 @@ struct ProcessMetrics {
     int responseTime;    // startTime - arrivalTime
 };
 
+/**
+ * @brief Resultados globales de rendimiento para una ejecución completa del simulador.
+ */
 struct SystemMetrics {
     std::string algorithmName;
     std::vector<ProcessMetrics> perProcess;
@@ -47,10 +55,9 @@ struct SystemMetrics {
 };
 
 // Calcula todas las métricas a partir de un Scheduler que ya llamó a run().
-// Lanza std::logic_error si algún proceso no ha terminado o no ha iniciado.
+// Lanza std::invalid_argument si no hay procesos y std::logic_error si alguno no ha finalizado.
 SystemMetrics calculateMetrics(const Scheduler& scheduler);
 
-// Selecciona el algoritmo ganador según el menor tiempo promedio de espera.
-// En caso de empate, desempata por el menor tiempo promedio de retorno.
+// Selecciona el algoritmo ganador según menor espera promedio (desempate por menor retorno).
 // Lanza std::invalid_argument si el vector de resultados está vacío.
 const SystemMetrics& selectBestAlgorithm(const std::vector<SystemMetrics>& results);
