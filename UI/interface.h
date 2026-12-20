@@ -1,5 +1,8 @@
 #pragma once
-// UI/interface.h — Interfaz de consola principal del simulador.
+/**
+ * @file UI/interface.h
+ * @brief Interfaz de consola principal del simulador de planificación de CPU.
+ */
 
 namespace UI {
 

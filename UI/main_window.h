@@ -16,6 +16,7 @@
 #include <memory>
 #include <vector>
 
+#include "Core/metrics.h"
 #include "Core/process.h"
 #include "Core/scheduler.h"
 #include "UI/gantt_widget.h"
@@ -29,8 +30,12 @@ private slots:
     void onAddProcess();
     void onDeleteProcess();
     void onLoadFromFile();
+    void onGenerateRandom();
+    void onSaveProcesses();
     void onRunSingle();
     void onCompareAll();
+    void onExportSimulation();
+    void onExportComparison();
 
 private:
     void applyTheme();
@@ -54,4 +59,12 @@ private:
     QTableWidget* compareTable_ = nullptr;
     ComparisonChartWidget* chartWidget_ = nullptr;
     QLabel* conclusionLabel_ = nullptr;
+
+    bool hasSingleResult_ = false;
+    SystemMetrics lastSingleMetrics_;
+    std::vector<GanttEntry> lastSingleGantt_;
+
+    bool hasCompareResult_ = false;
+    std::vector<SystemMetrics> lastCompareResults_;
+    SystemMetrics lastBestResult_;
 };

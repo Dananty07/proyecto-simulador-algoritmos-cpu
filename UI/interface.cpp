@@ -1,11 +1,14 @@
-// UI/interface.cpp — Interfaz de consola: menú, configuración y gestión de procesos.
-// Toda entrada del usuario se lee como texto y se valida antes de usarse,
-// para que ningún dato inválido pueda detener el programa.
+/**
+ * @file UI/interface.cpp
+ * @brief Interfaz de consola: menú, configuración, gestión de procesos y exportación.
+ */
 
 #include "UI/interface.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <iostream>
@@ -22,27 +25,46 @@
 #include "Core/metrics.h"
 #include "Core/process.h"
 #include "UI/results_display.h"
+#include "Utils/file_handler.h"
+#include "Utils/process_generator.h"
 
 namespace UI {
 namespace {
 
-// ---------------------------------------------------------------- límites
 constexpr int kMaxProcesses = 30;
-constexpr int kMaxTime      = 1000;  // llegada y ráfaga máximas
+constexpr int kMaxTime      = 1000;
 constexpr int kMaxPriority  = 99;
 constexpr int kMaxQuantum   = 100;
 
-// ---------------------------------------------------------------- estado
-struct AppConfig {
-    std::vector<Process> processes;
-    int  quantum = 4;
-    bool priorityPreemptive = true;
+struct LastSimReport {
+    bool valid = false;
+    SystemMetrics metrics;
+    std::vector<GanttEntry> gantt;
 };
 
-// Se lanza cuando la entrada se cierra (Ctrl+D / fin de archivo).
+struct LastCompareReport {
+    bool valid = false;
+    std::vector<SystemMetrics> results;
+    SystemMetrics best;
+};
+
+struct AppConfig {
+    std::vector<Process> processes;
+    int quantum = 4;
+    bool priorityPreemptive = true;
+    LastSimReport lastSim;
+    LastCompareReport lastCompare;
+};
+
 struct InputClosed {};
 
-// ---------------------------------------------------------------- entrada
+void invalidateReports(AppConfig& cfg) {
+    cfg.lastSim.valid = false;
+    cfg.lastSim.gantt.clear();
+    cfg.lastCompare.valid = false;
+    cfg.lastCompare.results.clear();
+}
+
 std::string trim(const std::string& s) {
     const auto first = s.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) return "";
@@ -57,7 +79,6 @@ std::string readLine(const std::string& prompt) {
     return trim(line);
 }
 
-// Entero estricto: sin letras, sin decimales, sin texto extra.
 std::optional<int> parseInt(const std::string& text) {
     if (text.empty()) return std::nullopt;
     int value = 0;
@@ -67,7 +88,6 @@ std::optional<int> parseInt(const std::string& text) {
     return value;
 }
 
-// Pide un entero en [min, max]. Si hay 'current', Enter lo conserva.
 int askInt(const std::string& label, int min, int max,
            std::optional<int> current = std::nullopt) {
     std::string prompt = label + " (" + std::to_string(min) + "-" + std::to_string(max) + ")";
@@ -101,7 +121,6 @@ bool askYesNo(const std::string& label, bool defaultValue) {
     }
 }
 
-// ---------------------------------------------------------------- procesos
 int nextPid(const std::vector<Process>& v) {
     int maxPid = 0;
     for (const auto& p : v) maxPid = std::max(maxPid, p.pid);
@@ -130,7 +149,6 @@ void printProcessTable(const std::vector<Process>& v) {
     std::cout << "\n";
 }
 
-// Crea el proceso capturando los errores de validación del Core.
 std::optional<Process> tryMakeProcess(int pid, int arrival, int burst, int prio) {
     try {
         return Process(pid, arrival, burst, prio, "P" + std::to_string(pid));
@@ -152,6 +170,7 @@ void addProcess(AppConfig& cfg) {
     const int prio    = askInt("  Prioridad (menor numero = mayor prioridad)", 0, kMaxPriority);
     if (auto p = tryMakeProcess(pid, arrival, burst, prio)) {
         cfg.processes.push_back(*p);
+        invalidateReports(cfg);
         std::cout << "  Proceso P" << pid << " agregado.\n";
     }
 }
@@ -170,6 +189,7 @@ void editProcess(AppConfig& cfg) {
     const int prio    = askInt("  Prioridad", 0, kMaxPriority, old.priority);
     if (auto p = tryMakeProcess(pid, arrival, burst, prio)) {
         cfg.processes[idx] = *p;
+        invalidateReports(cfg);
         std::cout << "  Proceso P" << pid << " actualizado.\n";
     }
 }
@@ -182,33 +202,129 @@ void deleteProcess(AppConfig& cfg) {
     if (idx < 0) { std::cout << "  Error: no existe el proceso con PID " << pid << ".\n"; return; }
     if (askYesNo("  Confirma eliminar P" + std::to_string(pid) + "?", false)) {
         cfg.processes.erase(cfg.processes.begin() + idx);
+        invalidateReports(cfg);
         std::cout << "  Proceso eliminado.\n";
     }
 }
 
-// Conjuntos obligatorios del enunciado (seccion 5.1).
-std::vector<Process> presetSet(int n) {
-    struct Row { int arrival, burst, prio; };
-    std::vector<Row> rows;
-    if (n == 1) rows = {{0, 8, 3}, {1, 4, 1}, {2, 9, 4}, {3, 5, 2}};
-    if (n == 2) rows = {{0, 10, 2}, {2, 3, 1}, {4, 6, 3}, {6, 1, 1}, {8, 4, 2}};
-    std::vector<Process> out;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        const int pid = static_cast<int>(i) + 1;
-        out.emplace_back(pid, rows[i].arrival, rows[i].burst, rows[i].prio, "P" + std::to_string(pid));
-    }
-    return out;
-}
-
 void loadPreset(AppConfig& cfg) {
     std::cout << "  1) Conjunto 1: Procesos basicos (4 procesos)\n"
-              << "  2) Conjunto 2: Procesos variados (5 procesos)\n";
-    const int n = askInt("  Conjunto a cargar", 1, 2);
+              << "  2) Conjunto 2: Procesos variados (5 procesos)\n"
+              << "  3) Conjunto 3: Caso personal (4 procesos)\n";
+    const int n = askInt("  Conjunto a cargar", 1, 3);
     if (!cfg.processes.empty() &&
         !askYesNo("  Esto reemplaza los procesos actuales. Continuar?", false)) return;
-    cfg.processes = presetSet(n);
+
+    if (n == 1) cfg.processes = Utils::ProcessGenerator::presetBasic();
+    else if (n == 2) cfg.processes = Utils::ProcessGenerator::presetVaried();
+    else cfg.processes = Utils::ProcessGenerator::presetPersonal();
+
+    invalidateReports(cfg);
     std::cout << "  Conjunto " << n << " cargado.\n";
     printProcessTable(cfg.processes);
+}
+
+void loadFromFile(AppConfig& cfg) {
+    const std::string path = readLine("  Ruta del archivo (.csv o .txt): ");
+    if (path.empty()) {
+        std::cout << "  Operacion cancelada.\n";
+        return;
+    }
+    const auto loaded = Utils::FileHandler::loadProcessesFromFile(path);
+    if (!loaded.success || loaded.processes.empty()) {
+        std::cout << "  Error: "
+                  << (loaded.errorMessage.empty() ? "archivo sin procesos validos" : loaded.errorMessage)
+                  << "\n";
+        return;
+    }
+    if (static_cast<int>(loaded.processes.size()) > kMaxProcesses) {
+        std::cout << "  Aviso: se truncara a " << kMaxProcesses << " procesos.\n";
+    }
+    if (!cfg.processes.empty() &&
+        !askYesNo("  Esto reemplaza los procesos actuales. Continuar?", false)) return;
+
+    cfg.processes.assign(
+        loaded.processes.begin(),
+        loaded.processes.begin() + std::min(static_cast<int>(loaded.processes.size()), kMaxProcesses));
+    invalidateReports(cfg);
+    std::cout << "  Cargados " << cfg.processes.size() << " procesos.\n";
+    for (const auto& w : loaded.warnings) {
+        std::cout << "  [Aviso] " << w << "\n";
+    }
+    printProcessTable(cfg.processes);
+}
+
+void generateRandom(AppConfig& cfg) {
+    Utils::ProcessGenerator::GenerationParams params;
+    params.count = askInt("  Cantidad de procesos", 1, kMaxProcesses);
+    params.minArrival = askInt("  Llegada minima", 0, kMaxTime);
+    params.maxArrival = askInt("  Llegada maxima", params.minArrival, kMaxTime);
+    params.minBurst = askInt("  Rafaga minima", 1, kMaxTime);
+    params.maxBurst = askInt("  Rafaga maxima", params.minBurst, kMaxTime);
+    params.minPriority = askInt("  Prioridad minima", 0, kMaxPriority);
+    params.maxPriority = askInt("  Prioridad maxima", params.minPriority, kMaxPriority);
+    const int seedInput = askInt("  Semilla (0 = aleatoria)", 0, 1000000, 0);
+    params.seed = static_cast<std::uint32_t>(seedInput);
+    params.ensureArrivalAtZero = askYesNo("  Forzar llegada 0 en P1?", true);
+
+    if (!cfg.processes.empty() &&
+        !askYesNo("  Esto reemplaza los procesos actuales. Continuar?", false)) return;
+
+    cfg.processes = Utils::ProcessGenerator::generateRandomBatch(params);
+    invalidateReports(cfg);
+    printProcessTable(cfg.processes);
+}
+
+void saveProcesses(const AppConfig& cfg) {
+    if (cfg.processes.empty()) {
+        std::cout << "  No hay procesos para guardar.\n";
+        return;
+    }
+    const std::string path = readLine("  Ruta destino (.csv o .txt): ");
+    if (path.empty()) return;
+    std::string err;
+    if (Utils::FileHandler::saveProcessesToFile(path, cfg.processes, err)) {
+        std::cout << "  Procesos guardados en " << path << "\n";
+    } else {
+        std::cout << "  Error: " << err << "\n";
+    }
+}
+
+void exportMenu(const AppConfig& cfg) {
+    std::cout << "\n=== EXPORTAR REPORTES ===\n"
+              << " 1) Exportar ultima simulacion (CSV/TXT)\n"
+              << " 2) Exportar ultima comparacion (CSV/TXT)\n"
+              << " 0) Volver\n";
+    const int op = askInt("Opcion", 0, 2);
+    if (op == 0) return;
+
+    if (op == 1) {
+        if (!cfg.lastSim.valid) {
+            std::cout << "  Ejecuta primero una simulacion individual.\n";
+            return;
+        }
+        const std::string path = readLine("  Ruta destino (.csv o .txt): ");
+        if (path.empty()) return;
+        std::string err;
+        if (Utils::FileHandler::exportSimulationReport(path, cfg.lastSim.metrics, cfg.lastSim.gantt, err)) {
+            std::cout << "  Reporte guardado en " << path << "\n";
+        } else {
+            std::cout << "  Error: " << err << "\n";
+        }
+    } else {
+        if (!cfg.lastCompare.valid) {
+            std::cout << "  Ejecuta primero la comparacion de los 4 algoritmos.\n";
+            return;
+        }
+        const std::string path = readLine("  Ruta destino (.csv o .txt): ");
+        if (path.empty()) return;
+        std::string err;
+        if (Utils::FileHandler::exportComparisonReport(path, cfg.lastCompare.results, cfg.lastCompare.best, err)) {
+            std::cout << "  Reporte comparativo guardado en " << path << "\n";
+        } else {
+            std::cout << "  Error: " << err << "\n";
+        }
+    }
 }
 
 void manageProcesses(AppConfig& cfg) {
@@ -218,28 +334,37 @@ void manageProcesses(AppConfig& cfg) {
                   << " 2) Agregar proceso\n"
                   << " 3) Editar proceso\n"
                   << " 4) Eliminar proceso\n"
-                  << " 5) Cargar conjunto de prueba\n"
-                  << " 6) Vaciar lista\n"
+                  << " 5) Cargar conjunto de prueba (1, 2 o 3)\n"
+                  << " 6) Cargar desde archivo (.csv / .txt)\n"
+                  << " 7) Generar lote aleatorio\n"
+                  << " 8) Guardar procesos a archivo\n"
+                  << " 9) Vaciar lista\n"
                   << " 0) Volver\n";
-        switch (askInt("Opcion", 0, 6)) {
+        switch (askInt("Opcion", 0, 9)) {
             case 1: printProcessTable(cfg.processes); break;
             case 2: addProcess(cfg); break;
             case 3: editProcess(cfg); break;
             case 4: deleteProcess(cfg); break;
             case 5: loadPreset(cfg); break;
-            case 6:
-                if (askYesNo("  Vaciar todos los procesos?", false)) cfg.processes.clear();
+            case 6: loadFromFile(cfg); break;
+            case 7: generateRandom(cfg); break;
+            case 8: saveProcesses(cfg); break;
+            case 9:
+                if (askYesNo("  Vaciar todos los procesos?", false)) {
+                    cfg.processes.clear();
+                    invalidateReports(cfg);
+                }
                 break;
             case 0: return;
         }
     }
 }
 
-// ---------------------------------------------------------------- parametros
 void configureParameters(AppConfig& cfg) {
     std::cout << "\n=== PARAMETROS ===\n";
     cfg.quantum = askInt("Quantum para Round Robin", 1, kMaxQuantum, cfg.quantum);
     cfg.priorityPreemptive = askYesNo("Prioridades con desalojo (apropiativo)?", cfg.priorityPreemptive);
+    invalidateReports(cfg);
     std::cout << "  Quantum = " << cfg.quantum << ", prioridades "
               << (cfg.priorityPreemptive ? "con" : "sin") << " desalojo.\n";
 }
@@ -251,7 +376,6 @@ void showStatus(const AppConfig& cfg) {
               << "\n";
 }
 
-// ---------------------------------------------------------------- simulacion
 std::unique_ptr<Scheduler> makeScheduler(int algo, const AppConfig& cfg) {
     switch (algo) {
         case 1: return std::make_unique<FCFS>(cfg.processes);
@@ -262,7 +386,7 @@ std::unique_ptr<Scheduler> makeScheduler(int algo, const AppConfig& cfg) {
     }
 }
 
-void runSingleAlgorithm(const AppConfig& cfg) {
+void runSingleAlgorithm(AppConfig& cfg) {
     std::cout << "\n=== SELECCIONAR ALGORITMO ===\n"
               << " 1) FCFS\n"
               << " 2) SJF (No apropiativo)\n"
@@ -276,13 +400,16 @@ void runSingleAlgorithm(const AppConfig& cfg) {
         auto scheduler = makeScheduler(choice, cfg);
         scheduler->run();
         const SystemMetrics metrics = calculateMetrics(*scheduler);
+        cfg.lastSim.valid = true;
+        cfg.lastSim.metrics = metrics;
+        cfg.lastSim.gantt = scheduler->gantt();
         printReport(*scheduler, metrics);
     } catch (const std::exception& e) {
         std::cout << "  Error al ejecutar la simulacion: " << e.what() << "\n";
     }
 }
 
-void compareAllAlgorithms(const AppConfig& cfg) {
+void compareAllAlgorithms(AppConfig& cfg) {
     std::vector<SystemMetrics> results;
     for (int algo = 1; algo <= 4; ++algo) {
         try {
@@ -293,12 +420,16 @@ void compareAllAlgorithms(const AppConfig& cfg) {
             std::cout << "  Error en algoritmo #" << algo << ": " << e.what() << "\n";
         }
     }
+    if (!results.empty()) {
+        cfg.lastCompare.valid = true;
+        cfg.lastCompare.results = results;
+        cfg.lastCompare.best = selectBestAlgorithm(results);
+    }
     printComparison(results);
 }
 
 }  // namespace
 
-// ---------------------------------------------------------------- menu principal
 int runApplication() {
     AppConfig cfg;
     std::cout << "==============================================\n"
@@ -312,8 +443,9 @@ int runApplication() {
                       << " 2) Configurar parametros (quantum, prioridades)\n"
                       << " 3) Ejecutar un algoritmo\n"
                       << " 4) Comparar todos los algoritmos\n"
+                      << " 5) Exportar ultimo reporte (CSV/TXT)\n"
                       << " 0) Salir\n";
-            switch (askInt("Opcion", 0, 4)) {
+            switch (askInt("Opcion", 0, 5)) {
                 case 1: manageProcesses(cfg); break;
                 case 2: configureParameters(cfg); break;
                 case 3:
@@ -330,6 +462,7 @@ int runApplication() {
                         compareAllAlgorithms(cfg);
                     }
                     break;
+                case 5: exportMenu(cfg); break;
                 case 0:
                     std::cout << "\nHasta luego.\n";
                     return 0;

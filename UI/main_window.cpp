@@ -28,12 +28,14 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 
 #include "Core/algorithms/fcfs.h"
 #include "Core/algorithms/priority.h"
 #include "Core/algorithms/round_robin.h"
 #include "Core/algorithms/sjf.h"
 #include "Core/metrics.h"
+#include "UI/utils_dialogs.h"
 #include "Utils/file_handler.h"
 #include "Utils/process_generator.h"
 
@@ -77,7 +79,7 @@ private:
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle("Simulador de Algoritmos de Planificación de CPU");
-    resize(1080, 780);
+    resize(1120, 790);
     applyTheme();
 
     auto* central = new QWidget(this);
@@ -130,17 +132,27 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     auto* procLayout = new QVBoxLayout(procGroup);
 
     auto* btnRow = new QHBoxLayout();
+    btnRow->setSpacing(6);
+
     auto* addBtn = new QPushButton("+ Agregar", this);
     auto* delBtn = new QPushButton("- Eliminar", this);
-    auto* loadFileBtn = new QPushButton("Cargar archivo...", this);
+    auto* loadFileBtn = new QPushButton("Cargar archivo", this);
+    auto* randomBtn = new QPushButton("Aleatorios", this);
+    auto* saveBtn = new QPushButton("Guardar", this);
     auto* preset1Btn = new QPushButton("Conjunto 1", this);
     auto* preset2Btn = new QPushButton("Conjunto 2", this);
     auto* preset3Btn = new QPushButton("Conjunto 3", this);
     auto* clearBtn = new QPushButton("Vaciar", this);
 
+    loadFileBtn->setToolTip("Cargar procesos desde archivo CSV o TXT");
+    randomBtn->setToolTip("Generar lote aleatorio de procesos");
+    saveBtn->setToolTip("Guardar procesos actuales en archivo");
+
     connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAddProcess);
     connect(delBtn, &QPushButton::clicked, this, &MainWindow::onDeleteProcess);
     connect(loadFileBtn, &QPushButton::clicked, this, &MainWindow::onLoadFromFile);
+    connect(randomBtn, &QPushButton::clicked, this, &MainWindow::onGenerateRandom);
+    connect(saveBtn, &QPushButton::clicked, this, &MainWindow::onSaveProcesses);
     connect(preset1Btn, &QPushButton::clicked, this, [this] { loadPreset(1); });
     connect(preset2Btn, &QPushButton::clicked, this, [this] { loadPreset(2); });
     connect(preset3Btn, &QPushButton::clicked, this, [this] { loadPreset(3); });
@@ -152,8 +164,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     btnRow->addWidget(addBtn);
     btnRow->addWidget(delBtn);
-    btnRow->addSpacing(8);
+    btnRow->addSpacing(6);
     btnRow->addWidget(loadFileBtn);
+    btnRow->addWidget(randomBtn);
+    btnRow->addWidget(saveBtn);
+    btnRow->addSpacing(6);
     btnRow->addWidget(preset1Btn);
     btnRow->addWidget(preset2Btn);
     btnRow->addWidget(preset3Btn);
@@ -193,12 +208,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     metricsTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     metricsTable_->setAlternatingRowColors(true);
 
+    auto* singleFooter = new QHBoxLayout();
     summaryLabel_ = new QLabel("Sin resultados aún.", this);
     summaryLabel_->setObjectName("aeroCard");
+    auto* exportSimBtn = new QPushButton("Exportar simulación", this);
+    exportSimBtn->setToolTip("Exportar reporte de la última simulación");
+    connect(exportSimBtn, &QPushButton::clicked, this, &MainWindow::onExportSimulation);
+    singleFooter->addWidget(summaryLabel_, 1);
+    singleFooter->addWidget(exportSimBtn);
 
     singleLayout->addWidget(ganttScroll);
     singleLayout->addWidget(metricsTable_);
-    singleLayout->addWidget(summaryLabel_);
+    singleLayout->addLayout(singleFooter);
 
     auto* compareTab = new QWidget(this);
     auto* compareLayout = new QVBoxLayout(compareTab);
@@ -213,13 +234,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     chartWidget_ = new ComparisonChartWidget(this);
 
+    auto* compareFooter = new QHBoxLayout();
     conclusionLabel_ = new QLabel("Pulsa 'Comparar los 4' para ver el ganador.", this);
     conclusionLabel_->setObjectName("aeroWinner");
     conclusionLabel_->setWordWrap(true);
+    auto* exportCmpBtn = new QPushButton("Exportar comparación", this);
+    exportCmpBtn->setToolTip("Exportar reporte comparativo de los 4 algoritmos");
+    connect(exportCmpBtn, &QPushButton::clicked, this, &MainWindow::onExportComparison);
+    compareFooter->addWidget(conclusionLabel_, 1);
+    compareFooter->addWidget(exportCmpBtn);
 
     compareLayout->addWidget(compareTable_);
     compareLayout->addWidget(chartWidget_, 1);
-    compareLayout->addWidget(conclusionLabel_);
+    compareLayout->addLayout(compareFooter);
 
     tabs_->addTab(singleTab, "Resultados y Gantt");
     tabs_->addTab(compareTab, "Comparación de Algoritmos");
@@ -269,7 +296,7 @@ void MainWindow::applyTheme() {
                 stop:1 rgba(190, 219, 244, 240));
             border: 1px solid rgba(93, 146, 194, 200);
             border-radius: 3px;
-            padding: 5px 12px;
+            padding: 5px 11px;
             color: #16426e;
             font-weight: 500;
         }
@@ -400,6 +427,7 @@ std::vector<Process> MainWindow::readProcesses(bool& ok) const {
                              "Agrega al menos un proceso antes de simular.");
         return out;
     }
+    std::unordered_set<int> seenPids;
     try {
         for (int r = 0; r < rows; ++r) {
             auto* c0 = processTable_->item(r, 0);
@@ -412,6 +440,11 @@ std::vector<Process> MainWindow::readProcesses(bool& ok) const {
                 return {};
             }
             const int pid = c0->text().toInt();
+            if (!seenPids.insert(pid).second) {
+                QMessageBox::warning(const_cast<MainWindow*>(this), "PID duplicado",
+                                     QString("El PID %1 está repetido en la fila %2.").arg(pid).arg(r + 1));
+                return {};
+            }
             const int arrival = c1->text().toInt();
             const int burst = c2->text().toInt();
             const int prio = c3->text().toInt();
@@ -465,6 +498,11 @@ void MainWindow::loadPreset(int setNum) {
 }
 
 void MainWindow::clearResults(const QString& message) {
+    hasSingleResult_ = false;
+    lastSingleGantt_.clear();
+    hasCompareResult_ = false;
+    lastCompareResults_.clear();
+
     if (ganttWidget_) ganttWidget_->clear();
     if (metricsTable_) metricsTable_->setRowCount(0);
     if (summaryLabel_) summaryLabel_->setText(message);
@@ -536,6 +574,21 @@ void MainWindow::onLoadFromFile() {
     }
 }
 
+void MainWindow::onGenerateRandom() {
+    std::vector<Process> generated;
+    if (UI::Dialogs::runRandomGeneratorDialog(this, kMaxProcesses, generated)) {
+        setProcessesInTable(generated);
+        clearResults();
+    }
+}
+
+void MainWindow::onSaveProcesses() {
+    bool ok = false;
+    const auto procs = readProcesses(ok);
+    if (!ok) return;
+    UI::Dialogs::saveProcessesDialog(this, procs);
+}
+
 void MainWindow::onRunSingle() {
     bool ok = false;
     const auto procs = readProcesses(ok);
@@ -546,7 +599,11 @@ void MainWindow::onRunSingle() {
         scheduler->run();
         const SystemMetrics m = calculateMetrics(*scheduler);
 
-        ganttWidget_->setGantt(scheduler->gantt(), QString::fromStdString(m.algorithmName));
+        hasSingleResult_ = true;
+        lastSingleMetrics_ = m;
+        lastSingleGantt_ = scheduler->gantt();
+
+        ganttWidget_->setGantt(lastSingleGantt_, QString::fromStdString(m.algorithmName));
 
         metricsTable_->setRowCount(static_cast<int>(m.perProcess.size()));
         for (int i = 0; i < static_cast<int>(m.perProcess.size()); ++i) {
@@ -597,6 +654,10 @@ void MainWindow::onCompareAll() {
     if (results.empty()) return;
 
     const SystemMetrics& best = selectBestAlgorithm(results);
+    hasCompareResult_ = true;
+    lastCompareResults_ = results;
+    lastBestResult_ = best;
+
     compareTable_->setRowCount(static_cast<int>(results.size()));
 
     for (int i = 0; i < static_cast<int>(results.size()); ++i) {
@@ -630,4 +691,14 @@ void MainWindow::onCompareAll() {
             .arg(best.avgTurnaroundTime, 0, 'f', 2));
 
     tabs_->setCurrentIndex(1);
+}
+
+void MainWindow::onExportSimulation() {
+    UI::Dialogs::exportSimulationDialog(
+        this, hasSingleResult_, lastSingleMetrics_, lastSingleGantt_);
+}
+
+void MainWindow::onExportComparison() {
+    UI::Dialogs::exportComparisonDialog(
+        this, hasCompareResult_, lastCompareResults_, lastBestResult_);
 }

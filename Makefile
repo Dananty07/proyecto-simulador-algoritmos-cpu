@@ -5,7 +5,7 @@ BUILD    := build
 QT_BUILD := build_qt
 
 # Excluir archivos exclusivos de Qt para evitar doble main() o dependencia de Qt6 en CLI
-UI_CLI_SRC := $(filter-out UI/main_gui.cpp UI/main_window.cpp UI/gantt_widget.cpp,$(wildcard UI/*.cpp))
+UI_CLI_SRC := $(filter-out UI/main_gui.cpp UI/main_window.cpp UI/gantt_widget.cpp UI/utils_dialogs.cpp,$(wildcard UI/*.cpp))
 SRC := main.cpp $(wildcard Core/*.cpp) $(wildcard Core/algorithms/*.cpp) $(wildcard Utils/*.cpp) $(UI_CLI_SRC)
 OBJ := $(SRC:%.cpp=$(BUILD)/%.o)
 
