@@ -42,8 +42,11 @@ void Priority::schedule() {
 
     while (!allFinished()) {
         if (readyQueue.empty()) {
+            const int nextArrival = nextArrivalTime();
+            if (nextArrival < 0) break;
+
             // Si no hay listos, el reloj avanza directamente a la próxima llegada.
-            advanceIdleTo(nextArrivalTime());
+            advanceIdleTo(nextArrival);
             for (Process* process : readyProcesses()) {
                 readyQueue.push(process);
             }

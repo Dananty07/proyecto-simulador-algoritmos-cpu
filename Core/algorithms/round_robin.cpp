@@ -61,8 +61,11 @@ void RoundRobin::schedule() {
 
     while (!allFinished()) {
         if (readyQueue.empty()) {
+            const int nextArrival = nextArrivalTime();
+            if (nextArrival < 0) break;
+
             // Tras un hueco, solo están listos los que acaban de llegar.
-            advanceIdleTo(nextArrivalTime());
+            advanceIdleTo(nextArrival);
             for (Process* process : readyProcesses()) {
                 readyQueue.push(process);
             }
