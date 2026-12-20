@@ -22,10 +22,18 @@ set(UTILS_SOURCES
     Utils/process_generator.cpp
 )
 
+set(GUI_SOURCES
+    UI/gantt_widget.h
+    UI/gantt_widget.cpp
+    UI/main_window.h
+    UI/main_window.cpp
+    UI/main_gui.cpp
+)
+
 add_executable(simulador_gui
     ${CORE_SOURCES}
     ${UTILS_SOURCES}
-    UI/main_gui.cpp
+    ${GUI_SOURCES}
 )
 
 target_include_directories(simulador_gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
